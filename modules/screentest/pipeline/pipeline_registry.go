@@ -227,24 +227,35 @@ var errUnknownPipeline = errors.New("unknown pipeline")
 // lookupPipelineByName resolves the name once so a rename cannot redirect the spec read.
 // A registration with no recorded spec returns nil phases.
 func lookupPipelineByName(ctx context.Context, db pgConn, name string) (*GetPipelineResult, error) {
-	pipelines, err := ListPipelineRegistrations(ctx, db)
+	p, raw, err := LookupPipelineSpec(ctx, db, name)
 	if err != nil {
 		return nil, err
 	}
+	phases, err := registeredPhasesFromSpec(p.Scope, raw)
+	if err != nil {
+		return nil, err
+	}
+	return &GetPipelineResult{Pipeline: p, Phases: phases}, nil
+}
+
+// LookupPipelineSpec returns the registration and the selected spec. Callers
+// can decode the fields they need without a second read across script versions.
+func LookupPipelineSpec(ctx context.Context, db pgConn, name string) (PipelineRegistration, []byte, error) {
+	pipelines, err := ListPipelineRegistrations(ctx, db)
+	if err != nil {
+		return PipelineRegistration{}, nil, err
+	}
 	for _, p := range pipelines {
 		if p.Name == name {
-			phases, err := RegisteredSpecPhases(ctx, db, p.Scope)
-			if err != nil {
-				return nil, err
-			}
-			return &GetPipelineResult{Pipeline: p, Phases: phases}, nil
+			raw, err := ReadRegisteredSpec(ctx, db, p.Scope)
+			return p, raw, err
 		}
 	}
 	names := make([]string, len(pipelines))
 	for i, p := range pipelines {
 		names[i] = p.Name
 	}
-	return nil, fmt.Errorf("%w %q; registered pipelines: [%s]", errUnknownPipeline, name, strings.Join(names, ", "))
+	return PipelineRegistration{}, nil, fmt.Errorf("%w %q; registered pipelines: [%s]", errUnknownPipeline, name, strings.Join(names, ", "))
 }
 
 // RegisteredSpecPhases is scope's phases as the store validates against
@@ -277,47 +288,21 @@ func ReadRegisteredSpec(ctx context.Context, db pgConn, scope PipelineScope) ([]
 	return readSpec(ctx, db, tenantUUID, scope)
 }
 
-// These readers share the active-version preference and recorded fallback.
-const selectedPipelineSpec = `SELECT spec.spec
-		FROM screentest_pipeline_specs spec
-		LEFT JOIN tenant_visible_scripts active
-		  ON active.tenant_uuid = spec.tenant_uuid AND active.name = spec.script_name AND active.id = spec.script_id
-		WHERE spec.tenant_uuid = p.tenant_uuid
-		  AND spec.script_name = p.script_name
-		  AND spec.entrypoint_name = p.entrypoint_name
-		ORDER BY active.id IS NOT NULL DESC, spec.created_at DESC, spec.spec_digest
-		LIMIT 1`
-
-func ReadRegisteredSpecByName(ctx context.Context, db pgConn, name string) ([]byte, error) {
-	tenant, err := resolveTenantFromContext(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.Query(ctx, `SELECT (`+selectedPipelineSpec+`) FROM screentest_pipelines p
-		WHERE p.tenant_uuid = @tenant_uuid AND p.name = @name`, pgx.NamedArgs{"tenant_uuid": tenant, "name": name})
-	if err != nil {
-		return nil, err
-	}
-	raw, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[[]byte])
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("unknown pipeline %q", name)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) == 0 {
-		return nil, fmt.Errorf("pipeline %q has no recorded spec", name)
-	}
-	return raw, nil
-}
-
 // readSpec reads the spec the tenant's active script ticks with, so a spec
 // change reaches readers with the release that ships it. A script that has not
 // ticked since its activation has no row yet, so the newest recorded spec
 // answers until it does. A scope no tick has registered reads as nil
 func readSpec(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]byte, error) {
-	rows, err := db.Query(ctx, `SELECT (`+selectedPipelineSpec+`) FROM screentest_pipelines p
-		WHERE p.tenant_uuid = @tenant_uuid AND p.script_name = @script_name AND p.entrypoint_name = @entrypoint_name`,
+	rows, err := db.Query(ctx, `
+		SELECT spec.spec
+		FROM screentest_pipeline_specs spec
+		LEFT JOIN tenant_visible_scripts active
+		  ON active.tenant_uuid = spec.tenant_uuid AND active.name = spec.script_name AND active.id = spec.script_id
+		WHERE spec.tenant_uuid = @tenant_uuid
+		  AND spec.script_name = @script_name
+		  AND spec.entrypoint_name = @entrypoint_name
+		ORDER BY active.id IS NOT NULL DESC, spec.created_at DESC, spec.spec_digest
+		LIMIT 1`,
 		pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName})
 	var raw []byte
 	if err == nil {
@@ -336,8 +321,15 @@ func readSpec(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope Pipeli
 // tick has registered has no spec and reads as nil
 func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]SpecPhase, error) {
 	raw, err := readSpec(ctx, db, tenantUUID, scope)
-	if err != nil || raw == nil {
+	if err != nil {
 		return nil, err
+	}
+	return registeredPhasesFromSpec(scope, raw)
+}
+
+func registeredPhasesFromSpec(scope PipelineScope, raw []byte) ([]SpecPhase, error) {
+	if raw == nil {
+		return nil, nil
 	}
 	phases, err := DecodeSpecPhases(raw)
 	if err != nil {

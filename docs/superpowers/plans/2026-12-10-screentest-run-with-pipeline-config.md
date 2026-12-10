@@ -24,9 +24,9 @@
 
 ### Task 1. Resolve the spec by registered name
 
-- [ ] Extend `modules/screentest/pipeline/pipeline_registry_test.go` with `TestReadRegisteredSpecByName`. Cover the same name in two tenants, unknown name, missing spec, active-version preference, and newest-recorded fallback. Check the selected spec content, including when a newer row exists for an inactive version.
-- [ ] Run `bazel test //modules/screentest/pipeline:pipeline_test --test_filter=TestReadRegisteredSpecByName` and confirm the new lookup is missing.
-- [ ] Add `ReadRegisteredSpecByName(ctx context.Context, db pgConn, name string) ([]byte, error)` in `pipeline_registry.go`. Join the registered name to its script/entrypoint scope under the current tenant. Share the ordering logic with `ReadRegisteredSpec`; keep name and spec consistent within one database snapshot. Return descriptive errors for unknown names and absent specs.
+- [ ] Extend `modules/screentest/pipeline/pipeline_registry_test.go` with `TestPipelineRegistry/manual_launch_resolves_the_registered_name`. Cover the same name in two tenants, unknown name, missing spec, active-version preference, and newest-recorded fallback. Check the selected spec content, including when a newer row exists for an inactive version.
+- [ ] Run `bazel test //modules/screentest/pipeline:pipeline_test --test_filter=TestPipelineRegistry/manual_launch_resolves_the_registered_name` and confirm the new lookup is missing.
+- [ ] Factor the registry lookup out of the reset branch’s `GetPipeline` into `LookupPipelineSpec`. Resolve the name using the tenant’s registrations and use `ReadRegisteredSpec` for version selection. Keep the registration and selected spec in one read-only snapshot for manual launch. Preserve the reset API’s behavior for registrations without a spec.
 - [ ] Rerun the registry tests and commit the lookup with its tests.
 
 ### Task 2. Build a pipeline launch from explicit nodes

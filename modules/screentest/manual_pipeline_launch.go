@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
@@ -78,9 +79,19 @@ func (m *Module) runWithPipelineConfig(ctx workflow.Context, pipelineName, phase
 
 func (sta *screentestActivities) prepareManualPipelineLaunch(ctx context.Context, args manualPipelineLaunchArgs) (*pipeline.LaunchScreenTestsCall, error) {
 	m := sta.module
-	raw, err := pipeline.ReadRegisteredSpecByName(ctx, m.pool, args.Pipeline)
+	// Keep the registration and its selected spec in one snapshot if a pipeline
+	// is renamed or a new script version becomes active during preparation.
+	var raw []byte
+	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		_, raw, err = pipeline.LookupPipelineSpec(ctx, tx, args.Pipeline)
+		return err
+	})
 	if err != nil {
 		return nil, err
+	}
+	if raw == nil {
+		return nil, fmt.Errorf("pipeline %q has no recorded spec", args.Pipeline)
 	}
 	var locations map[string]topology.NodeLocation
 	if m.topologyProvider != nil {
