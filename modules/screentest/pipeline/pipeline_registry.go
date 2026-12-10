@@ -277,21 +277,47 @@ func ReadRegisteredSpec(ctx context.Context, db pgConn, scope PipelineScope) ([]
 	return readSpec(ctx, db, tenantUUID, scope)
 }
 
+// These readers share the active-version preference and recorded fallback.
+const selectedPipelineSpec = `SELECT spec.spec
+		FROM screentest_pipeline_specs spec
+		LEFT JOIN tenant_visible_scripts active
+		  ON active.tenant_uuid = spec.tenant_uuid AND active.name = spec.script_name AND active.id = spec.script_id
+		WHERE spec.tenant_uuid = p.tenant_uuid
+		  AND spec.script_name = p.script_name
+		  AND spec.entrypoint_name = p.entrypoint_name
+		ORDER BY active.id IS NOT NULL DESC, spec.created_at DESC, spec.spec_digest
+		LIMIT 1`
+
+func ReadRegisteredSpecByName(ctx context.Context, db pgConn, name string) ([]byte, error) {
+	tenant, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(ctx, `SELECT (`+selectedPipelineSpec+`) FROM screentest_pipelines p
+        WHERE p.tenant_uuid = @tenant_uuid AND p.name = @name`, pgx.NamedArgs{"tenant_uuid": tenant, "name": name})
+	if err != nil {
+		return nil, err
+	}
+	raw, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[[]byte])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("unknown pipeline %q", name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("pipeline %q has no recorded spec", name)
+	}
+	return raw, nil
+}
+
 // readSpec reads the spec the tenant's active script ticks with, so a spec
 // change reaches readers with the release that ships it. A script that has not
 // ticked since its activation has no row yet, so the newest recorded spec
 // answers until it does. A scope no tick has registered reads as nil
 func readSpec(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]byte, error) {
-	rows, err := db.Query(ctx, `
-		SELECT spec.spec
-		FROM screentest_pipeline_specs spec
-		LEFT JOIN tenant_visible_scripts active
-		  ON active.tenant_uuid = spec.tenant_uuid AND active.name = spec.script_name AND active.id = spec.script_id
-		WHERE spec.tenant_uuid = @tenant_uuid
-		  AND spec.script_name = @script_name
-		  AND spec.entrypoint_name = @entrypoint_name
-		ORDER BY active.id IS NOT NULL DESC, spec.created_at DESC, spec.spec_digest
-		LIMIT 1`,
+	rows, err := db.Query(ctx, `SELECT (`+selectedPipelineSpec+`) FROM
+        (SELECT @tenant_uuid::uuid AS tenant_uuid, @script_name::text AS script_name, @entrypoint_name::text AS entrypoint_name) p`,
 		pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName})
 	var raw []byte
 	if err == nil {
