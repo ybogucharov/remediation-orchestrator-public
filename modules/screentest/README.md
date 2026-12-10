@@ -28,6 +28,22 @@ Orchestration Workflow (1)
 - Checking thresholds and validation criteria
 - Returning results in the required format
 
+### Launch a registered pipeline phase manually
+
+From a Starlark workflow, pass the pipeline's registered name, phase, and hostnames.
+
+```python
+workflow_id, run_id = screentest.run_with_pipeline_config(
+    pipeline="bringup",
+    phase="MRST",
+    nodes_list=["node-a", "node-b"],
+)
+```
+
+One call submits the hostnames together, even when the phase normally waits for another domain or an earlier phase. The validator checks the selected nodes. An `available` phase can launch on a subset. An `all_or_nothing` phase requires every hostname. Both return the orchestration IDs as soon as the run starts. The results count toward the named pipeline phase.
+
+A refusal raises an error naming the rejected hosts. If the error says a run may have started, check the attempted workflow ID when available before retrying.
+
 ### Screen Test Anatomy
 
 #### Phases
