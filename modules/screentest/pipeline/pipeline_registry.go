@@ -294,7 +294,7 @@ func ReadRegisteredSpecByName(ctx context.Context, db pgConn, name string) ([]by
 		return nil, err
 	}
 	rows, err := db.Query(ctx, `SELECT (`+selectedPipelineSpec+`) FROM screentest_pipelines p
-        WHERE p.tenant_uuid = @tenant_uuid AND p.name = @name`, pgx.NamedArgs{"tenant_uuid": tenant, "name": name})
+		WHERE p.tenant_uuid = @tenant_uuid AND p.name = @name`, pgx.NamedArgs{"tenant_uuid": tenant, "name": name})
 	if err != nil {
 		return nil, err
 	}
@@ -316,8 +316,8 @@ func ReadRegisteredSpecByName(ctx context.Context, db pgConn, name string) ([]by
 // ticked since its activation has no row yet, so the newest recorded spec
 // answers until it does. A scope no tick has registered reads as nil
 func readSpec(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]byte, error) {
-	rows, err := db.Query(ctx, `SELECT (`+selectedPipelineSpec+`) FROM
-        (SELECT @tenant_uuid::uuid AS tenant_uuid, @script_name::text AS script_name, @entrypoint_name::text AS entrypoint_name) p`,
+	rows, err := db.Query(ctx, `SELECT (`+selectedPipelineSpec+`) FROM screentest_pipelines p
+		WHERE p.tenant_uuid = @tenant_uuid AND p.script_name = @script_name AND p.entrypoint_name = @entrypoint_name`,
 		pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName})
 	var raw []byte
 	if err == nil {

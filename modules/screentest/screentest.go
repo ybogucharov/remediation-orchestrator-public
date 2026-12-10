@@ -865,6 +865,7 @@ type Module struct {
 	prepareDispatchRecordFn           temporalutil.ExecuteActivityFunc[prepareDispatchRecordArgs, preparedDispatchRecord]
 	executeScreenTestWorkflowFn       temporalutil.ExecuteActivityFunc[executeScreenTestWorkflowArgs, executeScreenTestWorkflowResult]
 	executeScreenTestCanLaunchFn      temporalutil.ExecuteActivityFunc[executeScreenTestCanLaunchFnArgs, executeScreenTestCanLaunchFnResult]
+	prepareManualPipelineLaunchFn     temporalutil.ExecuteActivityFunc[manualPipelineLaunchArgs, pipeline.LaunchScreenTestsCall]
 	launchScreenTestsFn               temporalutil.ExecuteActivityFunc[launchScreenTestsArgs, launchScreenTestsResult]
 	resolveScreenTestOptionsFn        temporalutil.ExecuteActivityFunc[resolveScreenTestOptionsArgs, screenTestOptions]
 	fetchCandidateNodesFn             temporalutil.ExecuteActivityFunc[fetchCandidateNodesArgs, fetchCandidateNodesResult]
@@ -1565,6 +1566,7 @@ func NewModule(
 		ha.executeScreenTestCanLaunchFn, temporalutil.DefaultFastTimeout)
 	hm.resolveScreenTestOptionsFn = temporalutil.RegisterActivity(w, "screentest", "resolve_screen_test_options",
 		ha.resolveScreenTestOptions, temporalutil.DefaultFastTimeout)
+	hm.prepareManualPipelineLaunchFn = temporalutil.RegisterActivity(w, "screentest", "prepare_manual_pipeline_launch", ha.prepareManualPipelineLaunch, temporalutil.DefaultFastTimeout)
 	hm.launchScreenTestsFn = temporalutil.RegisterActivity(w, "screentest", launchScreenTestsActivityName,
 		ha.launchScreenTests, launchScreenTestsTimeout(1, 0), launchScreenTestsRetryPolicy)
 	hm.updateScreenTestRunScriptIDFn = temporalutil.RegisterActivity(w, "screentest", "update_screen_test_run_script_id",
@@ -2192,6 +2194,19 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			func(t *starlark.Thread, scriptName, workflowName string) (*Validator, error) {
 				return m.getScreenTest(t, scriptName, workflowName)
 			},
+		),
+		"run_with_pipeline_config": scriptrt.MakeStarFn(
+			"Launch one registered pipeline phase on operator-selected hostnames. Returns as soon as the run starts. Its results count toward pipeline progression.",
+			[]scriptrt.Param{
+				{Name: "pipeline", Doc: "Registered pipeline name in this tenant."},
+				{Name: "phase", Doc: "Pipeline phase name."},
+				{Name: "nodes_list", Doc: "Distinct hostnames to submit together. The validator checks which nodes can launch."},
+			},
+			[]scriptrt.Return{
+				{Name: "workflow_id", Doc: "Workflow ID of the started orchestration."},
+				{Name: "run_id", Doc: "Temporal run ID of the started orchestration."},
+			},
+			m.runWithPipelineConfig,
 		),
 		"start_screen_test": scriptrt.MakeStarFn(
 			"Start a screen test workflow with the given options",
