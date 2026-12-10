@@ -622,3 +622,33 @@ func TestLauncherLaunchAllAnswersARefusedRequestWithoutSendingIt(t *testing.T) {
 		t.Errorf("batch calls = %+v, want only the valid request sent", fake.batchCalls)
 	}
 }
+
+func TestBuildManualLaunch(t *testing.T) {
+	raw := rootDict()
+	phase := raw["phases"].([]any)[1].(map[string]any)
+	phase["launch"] = map[string]any{"unit": "domain", "combine": 2, "mode": "available"}
+	raw["bindings"].(map[string]any)["max_parallel_tests"] = 7
+	raw["suites"].(map[string]any)["mnst"].(map[string]any)["tags"] = []any{"trial"}
+	encoded, err := pipeline.EncodeSpec(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nodes := range [][]NodeRef{{{Hostname: "n1", Domain: "d1"}}, {{Hostname: "n1", Domain: "d1"}, {Hostname: "n2", Domain: "d2"}}} {
+		call, err := BuildManualLaunch(encoded, pipeline.E2ETouchlessPipelineTag, "MNST", nodes, []string{"hw_config:test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(call.Requests) != 1 {
+			t.Fatalf("requests = %v", call.Requests)
+		}
+		req := call.Requests[0]
+		if req.MinLaunchable != 1 || req.MaxParallelTests != 7 || req.PhaseName != "" || req.Dispatch != nil || !slices.Equal(req.Hostnames, hostnamesOf(nodes)) || req.WorkflowName != "mnst" {
+			t.Fatalf("manual request = %+v", req)
+		}
+		for _, tag := range []string{pipeline.E2ETouchlessPipelineTag, "mnst", "d1", "trial", "hw_config:test"} {
+			if !slices.Contains(req.Tags, tag) {
+				t.Fatalf("missing %q in %v", tag, req.Tags)
+			}
+		}
+	}
+}

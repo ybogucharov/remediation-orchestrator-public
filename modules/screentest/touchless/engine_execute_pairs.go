@@ -131,12 +131,6 @@ func planDispatch(phase phaseSpec, labels, groups []string, due map[string]*dueL
 	// the dispatch launches whole and fails whole — one batch, one flat
 	// node list (the platform re-derives groups from hostnames)
 	label := strings.Join(labels, engineLabelMarker)
-	// a run carries at most MaxTagsPerRun tags, which one rack tag per
-	// combined launch unit would overflow; the dispatch label names the racks
-	tagUnit := phase.LaunchUnit
-	if phase.LaunchCombine > 1 {
-		tagUnit = groupingUnitDomain
-	}
 	var cohort []NodeRef
 	reasons := map[string]string{}
 	for _, group := range groups {
@@ -149,7 +143,7 @@ func planDispatch(phase phaseSpec, labels, groups []string, due map[string]*dueL
 		return groupBatch{}, err
 	}
 	test := phase.Suite
-	launch := newLaunchAction(phase.Name, tagUnit, cohort,
+	launch := newLaunchAction(phase.Name, phase.tagUnit(), cohort,
 		test.ScriptName, test.WorkflowName, label, floor, stagger, reasons, test.Tags, test.Invocations)
 	return newGroupBatch(label, []PlannedAction{launch}, groups)
 }

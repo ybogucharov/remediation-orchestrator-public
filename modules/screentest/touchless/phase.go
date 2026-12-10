@@ -142,3 +142,10 @@ func (p phaseSpec) nodeFailEdge() (onFailEdge, bool) {
 	edge, ok := p.OnFailEdges[string(groupingUnitNode)]
 	return edge, ok
 }
+
+func (p phaseSpec) tagUnit() groupingUnit {
+	if p.LaunchCombine > 1 {
+		return groupingUnitDomain
+	}
+	return p.LaunchUnit
+}

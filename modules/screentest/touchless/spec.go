@@ -67,18 +67,9 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 	if spec.encoded, err = pipeline.EncodeSpec(raw); err != nil {
 		return nil, err
 	}
-	suitesByName, err := parseSuites(name, raw)
-	if err != nil {
+	if spec.Phases, err = parsePhaseSuites(name, raw); err != nil {
 		return nil, err
 	}
-	var phaseSuiteNames []string
-	if spec.Phases, phaseSuiteNames, err = parsePhases(name, raw); err != nil {
-		return nil, err
-	}
-	if err = validateSuiteCoverage(name, spec.Phases, phaseSuiteNames, suitesByName); err != nil {
-		return nil, err
-	}
-	spec.Phases = resolveSuites(spec.Phases, phaseSuiteNames, suitesByName)
 	prerequisites, err := invertEdges(spec.Phases)
 	if err != nil {
 		return nil, err
@@ -113,6 +104,21 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 		return nil, err
 	}
 	return spec, nil
+}
+
+func parsePhaseSuites(name string, raw map[string]any) ([]phaseSpec, error) {
+	suitesByName, err := parseSuites(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	phases, phaseSuiteNames, err := parsePhases(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	if err = validateSuiteCoverage(name, phases, phaseSuiteNames, suitesByName); err != nil {
+		return nil, err
+	}
+	return resolveSuites(phases, phaseSuiteNames, suitesByName), nil
 }
 
 // parseSuites reads the declared suites, each resolved to its one test
