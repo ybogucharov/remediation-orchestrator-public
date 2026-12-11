@@ -7,9 +7,11 @@
 package touchless
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -133,7 +135,7 @@ func (l *screentestLauncher) Launch(ctx workflow.Context, scope pipeline.Resolve
 	}
 	launched, workflowID, launchable, err := l.screentest.LaunchScreenTest(ctx, ScreenTestLaunchArgs{
 		ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
-			Hostnames: hostnames, Tags: l.runTags(scope, req),
+			Hostnames: hostnames, Tags: req.runTags(scope.RunSelectionTag()),
 			MaxParallelTests: maxParallel, LaunchArgsFor: launchArgsFor,
 			MinLaunchable: req.MinLaunchable, PhaseName: phaseName,
 			WorkflowIDPipelineName: workflowIDPipelineName,
@@ -199,26 +201,10 @@ func (l *screentestLauncher) LaunchAll(ctx workflow.Context, scope pipeline.Reso
 			answers[i].Err = fmt.Errorf("launch of %s/%s for phase %s was never resolved this tick; refusing a producer bug", req.TestScriptName, req.TestWorkflowName, req.Phase)
 			continue
 		}
-		request := pipeline.LaunchScreenTestRequest{
-			Group: req.Group, Phase: req.Phase,
-			ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName,
-			Hostnames: hostnamesOf(req.Nodes), MinLaunchable: req.MinLaunchable,
-			Tags: l.runTags(scope, req), MaxParallelTests: maxParallel,
-			WorkflowIDPipelineName: scope.RunSelectionTag(), PhaseName: recordedPhaseName(req.Phase, req.suite()),
-		}
 		if len(req.Invocations) > 0 {
 			l.dispatchLaunchSequence++
-			request.Dispatch = &pipeline.LaunchScreenTestDispatch{
-				LaunchSequence:    l.dispatchLaunchSequence,
-				DatacenterNodeIDs: idsOf(req.Nodes),
-				InvocationsKey:    string(req.Phase),
-			}
-			if call.DispatchInvocations == nil {
-				call.DispatchInvocations = map[string][]sharedresultstore.DispatchInvocation{}
-			}
-			call.DispatchInvocations[string(req.Phase)] = dispatchInvocations(req.Invocations)
 		}
-		call.Requests = append(call.Requests, request)
+		appendLaunchRequest(&call, req, scope.RunSelectionTag(), maxParallel, l.dispatchLaunchSequence)
 		sent = append(sent, i)
 	}
 	if len(sent) == 0 {
@@ -296,6 +282,68 @@ func (l *screentestLauncher) ResetPhaseTest(ctx workflow.Context, scope pipeline
 // runTags joins the pipeline's identity tag with the plan-stated ones.
 // The join happens here, not in the planner: plans must be portable across
 // pipelines, so only this wrapper stamps whose launch it is
-func (l *screentestLauncher) runTags(scope pipeline.ResolvedScope, req LaunchRequest) []string {
-	return append([]string{scope.RunSelectionTag()}, req.RunTags...)
+func (r LaunchRequest) runTags(pipelineName string) []string {
+	return append([]string{pipelineName}, r.RunTags...)
+}
+
+func appendLaunchRequest(call *pipeline.LaunchScreenTestsCall, req LaunchRequest, pipelineName string, maxParallel int, sequence uint64) {
+	request := pipeline.LaunchScreenTestRequest{
+		Group: req.Group, Phase: req.Phase,
+		ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName,
+		Hostnames: hostnamesOf(req.Nodes), MinLaunchable: req.MinLaunchable,
+		Tags: req.runTags(pipelineName), MaxParallelTests: maxParallel,
+		WorkflowIDPipelineName: pipelineName, PhaseName: recordedPhaseName(req.Phase, req.suite()),
+	}
+	if len(req.Invocations) > 0 {
+		request.Dispatch = &pipeline.LaunchScreenTestDispatch{
+			LaunchSequence:    sequence,
+			DatacenterNodeIDs: idsOf(req.Nodes),
+			InvocationsKey:    string(req.Phase),
+		}
+		if call.DispatchInvocations == nil {
+			call.DispatchInvocations = map[string][]sharedresultstore.DispatchInvocation{}
+		}
+		call.DispatchInvocations[string(req.Phase)] = dispatchInvocations(req.Invocations)
+	}
+	call.Requests = append(call.Requests, request)
+}
+
+// BuildManualLaunch reads only the registered launch configuration. Role bindings
+// and scheduling prerequisites belong to the automatic tick.
+func BuildManualLaunch(encoded []byte, name string, phaseName pipeline.PhaseType, nodes []NodeRef, dynamicTags []string) (*pipeline.LaunchScreenTestsCall, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(encoded, &raw); err != nil {
+		return nil, fmt.Errorf("decode pipeline %q: %w", name, err)
+	}
+	phases, err := parsePhaseSuites(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	spec := pipelineSpec{Name: name, Phases: phases}
+	phase, err := spec.phaseByName(phaseName)
+	if err != nil {
+		return nil, err
+	}
+	bindings, _, err := optionalDict(raw, "bindings", name)
+	if err != nil {
+		return nil, err
+	}
+	parallel, err := launchParallelism(name, bindings)
+	if err != nil {
+		return nil, err
+	}
+	floor, err := launchFloor(phase.LaunchMode, len(nodes))
+	if err != nil {
+		return nil, err
+	}
+	test := phase.Suite
+	action := newLaunchAction(phase.Name, phase.tagUnit(), nodes, test.ScriptName, test.WorkflowName, "manual", floor, int(phase.Stagger/time.Second), nil, test.Tags, test.Invocations)
+	req := launchRequestOf(action)
+	req.RunTags = append(req.RunTags, dynamicTags...)
+	if err := validateLaunchRequest(req); err != nil {
+		return nil, err
+	}
+	call := &pipeline.LaunchScreenTestsCall{StaggerSeconds: action.StaggerSeconds, DispatchSender: "maestro/manual"}
+	appendLaunchRequest(call, req, name, parallel, 1)
+	return call, nil
 }

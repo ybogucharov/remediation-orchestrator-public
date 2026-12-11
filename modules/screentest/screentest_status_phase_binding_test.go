@@ -72,6 +72,11 @@ func runStatusPhaseStarlark(t *testing.T, body string, version *workflow.Version
 	env.RegisterActivityWithOptions(compact, activity.RegisterOptions{Name: "screentest/get_screen_test_statuses_by_datacenter_node_ids"})
 	env.RegisterActivityWithOptions(byID, activity.RegisterOptions{Name: "screentest/get_history_events_by_datacenter_node_ids"})
 	env.RegisterActivityWithOptions(hostname, activity.RegisterOptions{Name: "screentest/get_latest_event_for_all_screen_test_runs"})
+	return calls, executeBindingScript(t, env, m, body)
+}
+
+func executeBindingScript(t *testing.T, env *testsuite.TestWorkflowEnvironment, m *Module, body string) error {
+	t.Helper()
 	modules := scriptrt.NewModules(
 		scriptrt.WithBuiltin(workflows.NewModule(nil)),
 		scriptrt.WithModule("screentest", scriptrt.ModuleFunc(m.Doc(), func(s *scriptrt.Session, logger *slog.Logger) scriptrt.StarDict {
@@ -79,7 +84,7 @@ func runStatusPhaseStarlark(t *testing.T, body string, version *workflow.Version
 		}, m.StarTypes()...)),
 	)
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), modules)
-	session, err := rt.LoadScript(&scriptrt.Script{Name: "status-phase_name.star", Contents: body})
+	session, err := rt.LoadScript(&scriptrt.Script{Name: "screentest-binding.star", Contents: body})
 	if err != nil {
 		t.Fatalf("load script: %v", err)
 	}
@@ -95,7 +100,7 @@ func runStatusPhaseStarlark(t *testing.T, body string, version *workflow.Version
 		_, err = scriptrt.ExecuteFn(ctx, rt, fn, nil)
 		return err
 	})
-	return calls, env.GetWorkflowError()
+	return env.GetWorkflowError()
 }
 
 func TestGetStatusPhaseBindingPreservesSourceTagsAndStatus(t *testing.T) {

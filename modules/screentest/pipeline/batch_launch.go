@@ -31,6 +31,9 @@ const (
 // LaunchScreenTestRequest is one gated launch. It carries identifiers only:
 // the test's registered options are loaded on the worker
 type LaunchScreenTestRequest struct {
+	// ManualLaunchID distinguishes independent operator calls in the same second.
+	ManualLaunchID string `json:",omitempty"`
+
 	// Group names the request in errors and logs; it plays no part in the launch
 	Group string
 	// Phase is the pipeline phase launching the request, required on every

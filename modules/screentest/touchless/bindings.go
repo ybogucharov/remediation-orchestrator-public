@@ -88,16 +88,9 @@ func parseBindings(raw map[string]any, spec *pipelineSpec, platform string) (pip
 	if b.notificationChannel == "" {
 		return pipelineBindings{}, fmt.Errorf("pipeline spec %s: bindings declares no notification_channel; conditions nobody sees are conditions nobody resolves", spec.Name)
 	}
-	b.maxParallelTests = defaultMaxParallelTests
-	if maxParallel, present := entries["max_parallel_tests"]; present {
-		whole, ok := integerValue(maxParallel)
-		if !ok {
-			return pipelineBindings{}, fmt.Errorf("pipeline spec %s: bindings.max_parallel_tests must be an integer, got %v", spec.Name, maxParallel)
-		}
-		if whole <= 0 {
-			return pipelineBindings{}, fmt.Errorf("pipeline spec %s: bindings.max_parallel_tests %d; a launch cannot run zero or a negative number of tests — omit the key to take the default", spec.Name, whole)
-		}
-		b.maxParallelTests = whole
+	b.maxParallelTests, err = launchParallelism(spec.Name, entries)
+	if err != nil {
+		return pipelineBindings{}, err
 	}
 	if rawCheckBCM, present := entries["check_bcm"]; present {
 		on, ok := rawCheckBCM.(bool)
@@ -282,4 +275,19 @@ func validateRoleContract(spec *pipelineSpec, b pipelineBindings) error {
 		}
 	}
 	return nil
+}
+
+func launchParallelism(name string, entries map[string]any) (int, error) {
+	parallel := defaultMaxParallelTests
+	if maxParallel, present := entries["max_parallel_tests"]; present {
+		whole, ok := integerValue(maxParallel)
+		if !ok {
+			return 0, fmt.Errorf("pipeline spec %s: bindings.max_parallel_tests must be an integer, got %v", name, maxParallel)
+		}
+		if whole <= 0 {
+			return 0, fmt.Errorf("pipeline spec %s: bindings.max_parallel_tests %d; a launch cannot run zero or a negative number of tests — omit the key to take the default", name, whole)
+		}
+		parallel = whole
+	}
+	return parallel, nil
 }

@@ -227,24 +227,35 @@ var errUnknownPipeline = errors.New("unknown pipeline")
 // lookupPipelineByName resolves the name once so a rename cannot redirect the spec read.
 // A registration with no recorded spec returns nil phases.
 func lookupPipelineByName(ctx context.Context, db pgConn, name string) (*GetPipelineResult, error) {
-	pipelines, err := ListPipelineRegistrations(ctx, db)
+	p, raw, err := LookupPipelineSpec(ctx, db, name)
 	if err != nil {
 		return nil, err
 	}
+	phases, err := registeredPhasesFromSpec(p.Scope, raw)
+	if err != nil {
+		return nil, err
+	}
+	return &GetPipelineResult{Pipeline: p, Phases: phases}, nil
+}
+
+// LookupPipelineSpec returns the registration and the selected spec. Callers
+// can decode the fields they need without a second read across script versions.
+func LookupPipelineSpec(ctx context.Context, db pgConn, name string) (PipelineRegistration, []byte, error) {
+	pipelines, err := ListPipelineRegistrations(ctx, db)
+	if err != nil {
+		return PipelineRegistration{}, nil, err
+	}
 	for _, p := range pipelines {
 		if p.Name == name {
-			phases, err := RegisteredSpecPhases(ctx, db, p.Scope)
-			if err != nil {
-				return nil, err
-			}
-			return &GetPipelineResult{Pipeline: p, Phases: phases}, nil
+			raw, err := ReadRegisteredSpec(ctx, db, p.Scope)
+			return p, raw, err
 		}
 	}
 	names := make([]string, len(pipelines))
 	for i, p := range pipelines {
 		names[i] = p.Name
 	}
-	return nil, fmt.Errorf("%w %q; registered pipelines: [%s]", errUnknownPipeline, name, strings.Join(names, ", "))
+	return PipelineRegistration{}, nil, fmt.Errorf("%w %q; registered pipelines: [%s]", errUnknownPipeline, name, strings.Join(names, ", "))
 }
 
 // RegisteredSpecPhases is scope's phases as the store validates against
@@ -310,8 +321,15 @@ func readSpec(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope Pipeli
 // tick has registered has no spec and reads as nil
 func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]SpecPhase, error) {
 	raw, err := readSpec(ctx, db, tenantUUID, scope)
-	if err != nil || raw == nil {
+	if err != nil {
 		return nil, err
+	}
+	return registeredPhasesFromSpec(scope, raw)
+}
+
+func registeredPhasesFromSpec(scope PipelineScope, raw []byte) ([]SpecPhase, error) {
+	if raw == nil {
+		return nil, nil
 	}
 	phases, err := DecodeSpecPhases(raw)
 	if err != nil {

@@ -464,6 +464,17 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 		return fail("%w", entry.err)
 	}
 
+	if req.ManualLaunchID != "" {
+		opts := entry.test.options
+		_, declaresArg := opts.LaunchArgs[sharedresultstore.DispatchContractLaunchArg]
+		if declaresArg != (req.Dispatch != nil) || (opts.Contract == ContractDispatch) != declaresArg {
+			return fail("pipeline suite and validator dispatch contract disagree")
+		}
+		if declaresArg && (len(opts.PhaseConfigs) != 1 || opts.PhaseConfigs[0] == nil || opts.PhaseConfigs[0].PhaseType != fixedPhaseTypeSingle) {
+			return fail("dispatch requires one single-group validator phase")
+		}
+	}
+
 	// pacing comes before the gate so the start acts on a verdict no older
 	// than the gate itself; whatever the verdict, the wait was owed
 	if started && stagger > 0 {
@@ -583,7 +594,7 @@ func dispatchContract(args launchScreenTestsArgs, req pipeline.LaunchScreenTestR
 		nodes[i] = sharedresultstore.DispatchNode{Hostname: hostname, DatacenterNodeID: nodeIDs[hostname]}
 	}
 	return sharedresultstore.BuildDispatchContract(sharedresultstore.DispatchContractInput{
-		RunID:          args.RunID,
+		RunID:          cmp.Or(req.ManualLaunchID, args.RunID),
 		LaunchSequence: req.Dispatch.LaunchSequence,
 		SentAt:         sentAt,
 		SuiteName:      req.PhaseName,
@@ -607,6 +618,9 @@ func (l *screenTestBatchLauncher) workflowID(ctx context.Context, req pipeline.L
 		naming = screenTestWorkflowNaming{PipelineName: req.WorkflowIDPipelineName, PhaseName: cmp.Or(req.PhaseName, string(req.Phase))}
 	}
 	logical := generateScreenTestWorkflowIDWithTimestamp(naming, req.ScriptName, entrypointName, func() int64 { return l.now().Unix() })
+	if req.ManualLaunchID != "" {
+		logical += "-" + req.ManualLaunchID
+	}
 	workflowID, err := l.executor.ResolveID(ctx, workflowexec.LogicalID(logical))
 	if err != nil {
 		return "", err

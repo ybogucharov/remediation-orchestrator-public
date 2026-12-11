@@ -118,6 +118,7 @@ func TestPipelineRegistry(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	for name, test := range map[string]func(*testing.T, *registryFixture){
+		"manual launch resolves the registered name":         testLookupPipelineSpec,
 		"first tick records both rows":                       testRegisterPipelineFirstTickRecordsBothRows,
 		"unchanged retick is a no-op":                        testRegisterPipelineUnchangedRetickIsANoOp,
 		"records each spec it ticks with":                    testRegisterPipelineRecordsEachSpecItTicksWith,
@@ -648,5 +649,37 @@ func TestResetPhasesFromFollowsSuccessors(t *testing.T) {
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("reset from MNST = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func testLookupPipelineSpec(t *testing.T, f *registryFixture) {
+	other := newRegistryFixture(t, f.pool)
+	other.register(t, tick(t, other.script(t, registryScope.ScriptName), registryScope, "nightly", "other"))
+	if _, _, err := LookupPipelineSpec(f.ctx, f.pool, "nightly"); !errors.Is(err, errUnknownPipeline) {
+		t.Fatalf("foreign pipeline lookup = %v, want unknown pipeline", err)
+	}
+	f.activeTenant(t)
+	older := f.script(t, registryScope.ScriptName)
+	active := f.script(t, registryScope.ScriptName)
+	f.register(t, tick(t, active, registryScope, "nightly", "active-value"))
+	f.register(t, tick(t, older, registryScope, "nightly", "fallback-value"))
+	check := func(want string) {
+		t.Helper()
+		registration, raw, err := LookupPipelineSpec(f.ctx, f.pool, "nightly")
+		if registration.Name != "nightly" || registration.Scope != registryScope {
+			t.Fatalf("registration = %+v", registration)
+		}
+		if err != nil || !strings.Contains(string(raw), want) {
+			t.Fatalf("spec = %s, %v; want %s", raw, err, want)
+		}
+	}
+	check("active-value")
+	f.script(t, registryScope.ScriptName)
+	check("fallback-value")
+	if _, err := f.pool.Exec(f.ctx, "DELETE FROM screentest_pipeline_specs WHERE tenant_uuid = $1", f.tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, raw, err := LookupPipelineSpec(f.ctx, f.pool, "nightly"); err != nil || raw != nil {
+		t.Fatalf("registration without a spec returned %q, %v", raw, err)
 	}
 }

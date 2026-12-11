@@ -90,6 +90,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [record_sniff_coverage](#record_sniff_coverage)
 - [record_sniff_tick_summary](#record_sniff_tick_summary)
 - [reparse_results](#reparse_results)
+- [run_with_pipeline_config](#run_with_pipeline_config)
 - [send_pipeline_notification](#send_pipeline_notification)
 - [send_pipeline_notifications](#send_pipeline_notifications)
 - [set_e2e_dynamic_threshold_tags](#set_e2e_dynamic_threshold_tags)
@@ -911,6 +912,24 @@ Reparses the screentest results file if screentest.parse\_result() was called in
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="result" type="screentest.ParseAndStoreResultsResult">Parse result with summary\_id, is\_overall\_passed, failed\_hostnames, failed\_tests, and test counts</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## run_with_pipeline_config
+
+<StarlarkMember signature="screentest.run_with_pipeline_config(pipeline, phase, nodes_list)">
+Launch one registered pipeline phase on operator-selected hostnames. Returns as soon as the run starts. Its results count toward pipeline progression.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="pipeline" type="string">Registered pipeline name in this tenant.</StarlarkParam>
+<StarlarkParam name="phase" type="string">Pipeline phase name.</StarlarkParam>
+<StarlarkParam name="nodes_list" type="list[string]">Distinct hostnames to submit together. The validator checks which nodes can launch.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="workflow_id" type="string">Workflow ID of the started orchestration.</StarlarkParam>
+<StarlarkParam name="run_id" type="string">Temporal run ID of the started orchestration.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
